@@ -1,0 +1,48 @@
+import torch
+
+from src.utils.loss_func.loss_Focal import FocalLoss
+from src.utils.loss_func.loss_Hill import Hill
+from src.utils.loss_func.loss_ASL import AsymmetricLossOptimized
+# from pred_RT.graveyard.loss_NegativeLog import NegativeLogLikelihood
+from src.utils.loss_func.MultiLabel_Loss import MultiLabel_Loss
+
+from src.constants import DEVICE
+
+def get_loss_function(config : dict, LabelTypesManager):
+    """
+    Retrieves the loss function.
+    Args:
+        config (dict): the configuration dict
+    Returns:
+        loss_function (torch.nn.Module): the loss function
+    """
+    
+    reduction = config['training']['loss']['reduction']
+    loss_name = config['training']['loss']['name'].lower() # make the loss function name lowercase
+
+    if loss_name == 'bce': # Binairy cross entropy loss
+        pos_weights = torch.as_tensor(config['training']['loss']['BCE']['pos_weight'], dtype=torch.float32, device=DEVICE)
+        loss_function = torch.nn.BCEWithLogitsLoss(reduction = reduction, pos_weight = pos_weights)
+
+    elif loss_name == 'focal': # Focal loss
+        alpha = config['training']['loss']['focal']['alpha']
+        gamma = config['training']['loss']['focal']['gamma']
+        loss_function = FocalLoss(alpha = alpha, gamma = gamma, reduction=reduction)    
+
+    elif loss_name == 'hill': # Hill loss
+        loss_function = Hill(reduction = reduction) 
+
+    elif loss_name == "asl": # Asymetric loss
+        gamma_neg = config['training']['loss']['ASL']['gamma_neg']
+        gamma_pos = config['training']['loss']['ASL']['gamma_pos']
+        loss_function = AsymmetricLossOptimized(gamma_neg=gamma_neg, gamma_pos=gamma_pos, reduction = reduction)
+    
+    else:
+        raise ValueError(f"Loss function {loss_name} not supported.")
+    
+    # wrap the loss function into a handler (behaves as a normal loss function in the training code)
+    multitox_loss_handler = MultiLabel_Loss(config, binary_loss_function=loss_function, LabelTypesManager=LabelTypesManager)
+
+    return multitox_loss_handler
+    
+
