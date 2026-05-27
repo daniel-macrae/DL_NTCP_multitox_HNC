@@ -2,7 +2,7 @@ import torch
 
 from src.visualization.attention_colormap import att_cmap, att_cmap_abs
 
-MAIN_DATA_SOURCES = ["UMCG", "PRIMA", "PRI2MA" ]
+MAIN_DATA_SOURCE = "UMCG"
 
 # Dataset column names
 SPLIT_COL_NAME = "Split"
@@ -11,17 +11,13 @@ PATIENT_ID_COL_NAME = "PatientID"
 PATIENT_ID_LENGTHS_DICT = {
     "UMCG": 7,
     "MDACC" : 10,
-    "PRIMA" : 5, 
-    "PRI2MA" : 5,  # just another way of typing PRIMA   
 }
-
 MISSING_DATA_VALUE = -1   # value for missing endpoints
 
 DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
 # VERBOSE = True
-EARLY_NTCP_TIMEPOINTS = ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7',]
-LATE_NTCP_TIMEPOINTS = ["W12", "M06", "M12", "M18", "M24", "M36", "M48", "M60"]  
+
 
 METRIC_TYPES = {
     "Classification" : [
@@ -45,23 +41,7 @@ METRIC_TYPES = {
         'MCE',
         'ACE',
     ],
-    "Event" : [
-        'C-index',
-    ]
 }
-
-METRICS_PER_ENDPOINT_TYPE = {
-    "Binary" : [
-        "Classification",
-        "Calibration",
-        "Regression"
-    ],
-    "Event" : [
-        "Event",
-    ],
-}
-
-
 
 
 
@@ -116,26 +96,19 @@ PLOT_SLICES_COLOURMAPS= {
 
 PLOTTING_PARAMS = {
     "HNC" : {
-        # "CT": {
-        #     "cmap": "gray",
-        #     "cmap_title": "HU",
-        #     "min_val": -200,
-        #     "max_val": 400,
-        # },
-        # "PET" : {
-        #     "cmap": "magma",
-        #     "cmap_title": "SUV",
-        #     "min_val": 0,
-        #     "max_val": 25,
-        # },
-        # "RTDOSE": {
-        #     "cmap": "dose",
-        #     "cmap_title": "Dose (Gy)",
-        #     "min_val": 0,
-        #     "max_val": 8000,
-        # },
-        #"segmentation_map": {"color": "deeppink", "linewidth": 2, "alpha": 0.8, "cmap": "nipy_spectral"},
-        # "GTV" : {"color": "red", "linewidth": 2, "alpha": 0.8, "cmap": "PuRd"},
+        "CT": {
+            "cmap": "gray",
+            "cmap_title": "HU",
+            "min_val": -200,
+            "max_val": 400,
+        },
+        "RTDOSE": {
+            "cmap": "dose",
+            "cmap_title": "Dose (Gy)",
+            "min_val": 0,
+            "max_val": 8000,
+        },
+        "RTSTRUCT": {"color": "deeppink", "linewidth": 2, "alpha": 0.8, "cmap": "gray"},
         "Attention": {
             "cmap": "Attention",
             "cmap_abs": "AttentionAbs",
@@ -150,9 +123,9 @@ PLOTTING_PARAMS = {
     "LUNG" : {
         "CT": {
             "cmap": "gray",
-            "cmap_title": "Binary",
-            "min_val": 0,
-            "max_val": 1,
+            "cmap_title": "HU",
+            "min_val": -1200,
+            "max_val": 400,
         },
         "RTDOSE": {
             "cmap": "dose",

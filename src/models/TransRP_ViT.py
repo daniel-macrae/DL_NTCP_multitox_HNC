@@ -108,7 +108,6 @@ class TransRP_ViT(nn.Module):
         self.img_size  = img_size
         self.patch_num  = int((img_size[0] / patch_size[0] )* (img_size[1] / patch_size[1]) * (img_size[2] / patch_size[2]))
 
-        config["model"]["output_head"]["name"] = "multilabel"
 
         # if self.clinical_features_method == "m3" and self.n_features > 0:   # join the clinical features only in the linear layers at the very end
         #     self.linear_layers = MultiToxOutputHead(config, n_features)
@@ -120,46 +119,21 @@ class TransRP_ViT(nn.Module):
         else:
             n_features_linear_layers = 0
 
-        
+        self.linear_layers = get_output_head(config, n_features_linear_layers)
+
         if self.clinical_features_method ==  "m1": # add clinical features as an additional patch to the input of the transformer
             self.to_label_embedding = nn.Sequential(
                 nn.Linear(1, hidden_size), # new
                 nn.ReLU(inplace=True)
             )
 
-        elif self.clinical_features_method == "cls":
+        if self.clinical_features_method == "mcb":
+            from src.models.mcb import CompactBilinearPooling
+            self.MCB_block = CompactBilinearPooling(patch_embedding_hidden_size, n_features, patch_embedding_hidden_size).cuda()
+        
+        if self.clinical_features_method == "cls":
             #self.cls_token = nn.Parameter(torch.randn(1, 1, hidden_size))
-            #self.clc_embed = nn.Linear(n_features, hidden_size)
-            cls_hidden_dim = config["model"]["TransRP"]["cls_hidden_dim"]
-            if config["model"]["TransRP"]["cls_gating"]:
-                self.clc_embed = GatedTabularEmbedding(n_features, hidden_size, hidden_dim=cls_hidden_dim)
-            else:
-                self.clc_embed = TabularEmbedding(n_features, hidden_size, hidden_dim=cls_hidden_dim)
-
-            self.cls_merge_image_patches = config["model"]["TransRP"]["cls_merge_image_features"]
-            self.cls_per_class_weighting = config["model"]["TransRP"]["cls_per_class_weighting"]
-
-            if self.cls_merge_image_patches:
-                self.alpha = nn.Parameter(torch.tensor(0.5))
-            if self.cls_per_class_weighting:
-                config["model"]["output_head"]["name"] = "hybridfusion"
-
-
-        elif self.clinical_features_method == "multi_cls":
-            self.N_endpoints = len(config["columns"]["labels"])
-            cls_hidden_dim = config["model"]["TransRP"]["cls_hidden_dim"]
-            #self.clc_embed_list = [TabularEmbedding(n_features, hidden_size, hidden_dim=cls_hidden_dim) for _ in range(self.N_endpoints)]
-            self.clc_embed_list = nn.ModuleList([TabularEmbedding(n_features, hidden_size, hidden_dim=cls_hidden_dim) for _ in range(self.N_endpoints)])
-            self.cls_merge_image_patches = False
-            self.cls_per_class_weighting = False
-
-            config["model"]["output_head"]["name"] = "multiToken"
-
-
-
-        self.linear_layers = get_output_head(config, n_features_linear_layers)
-
-
+            self.clc_embed = nn.Linear(n_features, hidden_size)
 
     def forward(self, x, x_clc, vectorize=False):  
         #print("X", x.shape, "x_clc", x_clc.shape)
@@ -171,7 +145,6 @@ class TransRP_ViT(nn.Module):
             x_clc = self.to_label_embedding(x_clc)
 
             x = torch.cat((x, x_clc), dim=1)
-
         elif self.clinical_features_method == "m2":     # append the clinical features to each patch
             x_clc = x_clc[:, None, :]
             x_clc = x_clc.repeat(1, self.patch_num, 1 )
@@ -190,87 +163,28 @@ class TransRP_ViT(nn.Module):
             #cls_tokens = torch.repeat_interleave(self.cls_token, x.size(0), dim=0)
 
             x = torch.cat((cls_token, x), dim=1)
-
-        elif self.clinical_features_method == "multi_cls":     # USE MULTIPLE CLS TOKENS
-            cls_tokens = [self.clc_embed_list[i](x_clc) for i in range(self.N_endpoints)]
-            cls_tokens = torch.stack(cls_tokens, dim=1)
-
-            x = torch.cat((cls_tokens, x), dim=1)
+        
+        elif self.clinical_features_method == "mcb":     # merge the clinical features to each patch using MCB
+            x2 = torch.zeros_like(x)
+            for i in range(self.patch_num):
+                x_patch = x[:, i, :]  # Flatten the patch to 1D
+                x2[:, i, :] = self.MCB_block(x_patch, x_clc)
+            x = x2
+        
 
         x = self.transformer(x)
+        
 
-        if self.clinical_features_method == "multi_cls":
-            cls_tokens = x[:, :self.N_endpoints, :]  # take the CLS tokens (one per class)
-            x = self.linear_layers(cls_tokens, None, vectorize=vectorize)
-
-            return x
-
-
-        elif "cls" in self.clinical_features_method:  # use the CLS token as the output
-            #x = x[:, 0, :]
-            if self.cls_per_class_weighting:
-                cls_token = x[:, 0, :]
-                image_representation = torch.mean(x[:, 1:, :], 1)
-
-                # x = (cls_token, image_representation)
-
-                x = self.linear_layers(cls_token, image_representation, None, vectorize=vectorize)
-
-                return x
-            
-            elif self.cls_merge_image_patches:  # mix the CLS token with the mean of the image patches
-                cls_token = x[:, 0, :]
-                image_representation = torch.mean(x[:, 1:, :], 1) # mean of the image patches
-                x = self.alpha * cls_token + (1 - self.alpha) * image_representation
-            
-            else:
-                x = x[:, 0, :]
+        if "cls" in self.clinical_features_method:
+            x = x[:, 0, :]
         else:
-            x = self.norm(x)                 # use the mean of all of the patches as the output
+            x = self.norm(x)
             x = torch.mean(x, 1)       
 
         x = self.linear_layers(x, x_clc, vectorize=vectorize)
         
-        return x  
-
-
-
-class TabularEmbedding(nn.Module):
-    def __init__(self, tabular_dim, embed_dim, hidden_dim=128):
-        super(TabularEmbedding, self).__init__()
-        
-        # MLP to project tabular features to the ViT embedding space
-        self.fc = nn.Sequential(
-            nn.Linear(tabular_dim, hidden_dim),  # Hidden layer
-            nn.ReLU(),
-            nn.Linear(hidden_dim, embed_dim)    # Output embedding layer
-        )
+        return x  #, hidden_states_out 
     
-    def forward(self, tabular_data):
-        return self.fc(tabular_data)  # Projected embedding
-
-
-class GatedTabularEmbedding(nn.Module):
-    def __init__(self, tabular_dim, embed_dim, hidden_dim=128):
-        super(GatedTabularEmbedding, self).__init__()
-        # Linear layer for projection
-        self.fc = nn.Linear(tabular_dim, embed_dim)
-        # Gating network to generate a weight vector in [0,1]
-        self.gate = nn.Sequential(
-            nn.Linear(tabular_dim, hidden_dim),
-            nn.ReLU(),
-            nn.Linear(hidden_dim, embed_dim),
-            nn.Sigmoid()
-        )
-
-    def forward(self, tabular_data):
-        # Compute the base embedding and the gate weights
-        embed = self.fc(tabular_data)
-        gate_weight = self.gate(tabular_data)
-        # Element-wise multiplication to modulate the embedding
-        gated_embed = embed * gate_weight
-        return gated_embed
-
 
 
 def get_transrp_vit(config, n_features : int, feature_map_dim_after_encoder):

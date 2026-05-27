@@ -1,5 +1,7 @@
-from src.constants import MAIN_DATA_SOURCES
+from src.constants import MAIN_DATA_SOURCE
 import os
+
+
 
 def alter_filename_if_external_dataset(config, filename : str):
     """
@@ -12,10 +14,8 @@ def alter_filename_if_external_dataset(config, filename : str):
     Returns:
         filename (str): altered filename
     """
-    
     data_source = config['data']['source']
-
-    if data_source not in MAIN_DATA_SOURCES:
+    if data_source != MAIN_DATA_SOURCE:
         filename, file_extension = os.path.splitext(filename)  
         filename = f"{filename}_{data_source}{file_extension}"  # e.g. predictions_MDACC.csv
 

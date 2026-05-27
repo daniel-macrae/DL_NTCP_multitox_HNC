@@ -59,9 +59,9 @@ class AsymmetricLossOptimized(nn.Module):
         if self.reduction == "none":
             pass
         elif self.reduction == "mean":
-            self.loss = self.loss.mean()
+            loss = loss.mean()
         elif self.reduction == "sum":
-            self.loss = self.loss.sum()
+            loss = loss.sum()
         else:
             raise ValueError(
                 f"Invalid Value for arg 'reduction': '{self.reduction} \n Supported reduction modes: 'none', 'mean', 'sum'"

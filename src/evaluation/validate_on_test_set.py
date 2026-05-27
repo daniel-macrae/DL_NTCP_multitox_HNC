@@ -1,5 +1,7 @@
-import os
-import logging
+import os    
+import torch
+import copy
+import pandas as pd
 
 from src.utils.saving.saving_predictions import save_predictions
 from src.evaluation.mainMetricHandler import mainMetricHandler
@@ -8,41 +10,32 @@ from src.dataset.load_dataset import load_dataset
 from src.dataset.get_transforms import get_transforms
 from src.dataset.get_dataloader import make_dataloader
 from src.training.validate import validate
-from src.models.tools.load_model import load_model   
+from src.models.tools.save_model import load_model
+from src.evaluation.get_evaluation_metric import get_metric_function
+from src.constants import METRIC_TYPES
+from src.evaluation.per_endpoint_metrics import calculate_metric_for_multiple_endpoints
+from src.evaluation.utils.get_predictions_and_labels_from_predictions_dataframe import get_predictions_and_labels_from_predictions_dataframe    
+
 from src.config_presets.tools.load_config import load_config
 from src.models.tools.get_classification_model import get_classification_model
 from src.evaluation.get_visualisations import get_visualizations
 from src.utils.saving.get_predictions_csv_dir import get_predictions_csv_dir
 from src.evaluation.total_evaluation import total_evaluation_current_fold
-from src.dataset.LabelTypesManager import LabelTypesManager as LabelTypesManagerClass
 
 
-def validate_models_on_test_set(main_config, trial_dir):
-    """
-    Validate all models from a given trial on the test set specified in the main config file.
-    Saves predictions, metrics and visualisations for each fold and for the ensemble of all folds.
-    Args:
-        main_config (dict): Main configuration dictionary containing settings for data, model, training, and evaluation.
-        trial_dir (str): Path to the directory containing the trial with model folds.
-    Returns:
-        None
-    """ 
-
+def validate_models_on_test_set(main_config, trial_dir = r'\\zkh\appdata\RTDicom\Projectline_HNC_modelling\Users\Luuk vd Hoek\Projects collection\Mini projects\SIMS\hnc-ensemble-master\results\Resnet_optimization_modtype3_2a_depth_newlabels\Trial_19/'): 
     test_dataset_source = main_config['data']['source']
-    logging.info(f"Validating models on {test_dataset_source} test set")
+    print(f"Validating models on {test_dataset_source} test set")
     # Get paths to folds and config from the experiment
     folds = [f.path for f in os.scandir(trial_dir) if f.is_dir()] # This does asume all folders within a trial are folds
-
-    logging.info(f"Found folds: {folds}")
     config_path = os.path.join(folds[0], main_config['saving']['filenames']['config_yaml']) 
-    logging.info(f"Loading config from: {config_path}")
+    print(config_path)
     fold_config = load_config(config_path) # Gets the config folder from the first fold
     
     # Load data and helper functions
     # the dataloader settings are taken from the model config
     metricHandler = mainMetricHandler(fold_config)
-    LabelTypesManager = LabelTypesManagerClass(fold_config)
-    loss_function = get_loss_function(fold_config, LabelTypesManager)
+    loss_function = get_loss_function(fold_config)
     train_transforms, val_transforms = get_transforms(fold_config)
 
     # the dataset itself is loaded from the main config (this allows for using the external test set)
@@ -60,16 +53,17 @@ def validate_models_on_test_set(main_config, trial_dir):
     """
     # Generate and save predictions for each fold
 
-    logging.info(f"Found folds: {folds}")
+    print(folds)
     for fold_dir in folds:
-        logging.info(f"Evaluating fold at: {fold_dir}")
+        #print(config_path)
+        print("Evaluating fold at: ", fold_dir)
 
         config_path = os.path.join(fold_dir, main_config['saving']['filenames']['config_yaml']) 
         fold_config = load_config(config_path)
         fold_config['general']['resultsCurrentDirectory'] = fold_dir
 
         model = get_classification_model(fold_config, metadata, save_summary=False)
-        model.cuda()
+        #model.cuda()
         model = load_model(fold_config, model) # load the saved weights
     
         # get the model predictions on this set
@@ -85,7 +79,7 @@ def validate_models_on_test_set(main_config, trial_dir):
         mode_list = ['test'] * len(test_patientIDs_list)
         main_config['general']['resultsCurrentDirectory'] = fold_dir + r'/' # fold results saves to fold
         prediction_paths.append(main_config['general']['resultsCurrentDirectory'])
-        save_predictions(main_config, LabelTypesManager, test_patientIDs_list, test_preds_dict, test_targets_dict, mode_list, is_test_set=True) 
+        save_predictions(main_config, test_patientIDs_list, test_preds_dict, test_targets_dict, mode_list, is_test_set=True) 
         
         # save the predictions, to use for the ensemble predictions later
         if test_combined_preds == None:
@@ -106,8 +100,6 @@ def validate_models_on_test_set(main_config, trial_dir):
     ENSEMBLE RESULTS
     """
 
-    logging.info(f"Calculating ensemble predictions from {len(folds)} folds")
-
     # Combine the test set results 
     for key in test_combined_preds.keys():
         # Divide the combined predictions by the number of folds
@@ -117,7 +109,8 @@ def validate_models_on_test_set(main_config, trial_dir):
     mode_list = ['test'] * len(test_patientIDs_list)
     main_config['general']['resultsCurrentDirectory'] = trial_dir # combined results saves to the trial 
     prediction_paths.append(main_config['general']['resultsCurrentDirectory'])
-    save_predictions(main_config, LabelTypesManager, test_patientIDs_list, test_combined_preds, test_targets_dict, mode_list, is_test_set=True, ensemble_predictions=True) 
+    save_predictions(main_config, test_patientIDs_list, test_combined_preds, test_targets_dict, mode_list, is_test_set=True, ensemble_predictions=True) 
+    
 
     # compute metrics and save for the ensmble predictions
     pred_csv_dir = get_predictions_csv_dir(main_config, test_set=True, ensemble_predictions=True)
@@ -125,7 +118,5 @@ def validate_models_on_test_set(main_config, trial_dir):
 
     # now create the visualisations
     get_visualizations(main_config, sets=['test'], pred_csv_dir=pred_csv_dir)
-
-    logging.info(f"Validation on test set complete.")
     
     
